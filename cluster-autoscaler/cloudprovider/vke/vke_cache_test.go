@@ -37,9 +37,11 @@ var errAPI = errors.New("api error")
 type fakeAPI struct {
 	mu sync.Mutex
 
-	pools   []sdk.NodePool
-	nodes   map[string][]string
-	flavors []sdk.Flavor
+	pools []sdk.NodePool
+	nodes map[string][]string
+	// statuses maps node IDs to their status, ACTIVE by default.
+	statuses map[string]string
+	flavors  []sdk.Flavor
 
 	poolsErr, nodesErr, flavorsErr error
 	// failAdd and failDelete are the 1-based numbers of the calls that fail.
@@ -79,7 +81,11 @@ func (f *fakeAPI) ListNodePoolNodes(_ context.Context, _ string, poolID string) 
 	err := f.nodesErr
 	nodes := make([]sdk.Node, 0)
 	for _, id := range f.nodes[poolID] {
-		nodes = append(nodes, sdk.Node{Id: providerIDPrefix + id, Status: "READY"})
+		status := "ACTIVE"
+		if s, ok := f.statuses[id]; ok {
+			status = s
+		}
+		nodes = append(nodes, sdk.Node{Id: providerIDPrefix + id, Status: status})
 	}
 	hook := f.onListNodes
 	f.mu.Unlock()

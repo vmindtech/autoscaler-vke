@@ -30,6 +30,8 @@ type NodePool struct {
 	Name   string `json:"node_group_name"`
 	Flavor string `json:"node_flavor_uuid"`
 	Status string `json:"node_groups_status"`
+	// Type is "master" for the control plane and "worker" for the other node pools.
+	Type string `json:"node_groups_type"`
 
 	MinNodes     uint32 `json:"node_group_min_size"`
 	MaxNodes     uint32 `json:"node_group_max_size"`

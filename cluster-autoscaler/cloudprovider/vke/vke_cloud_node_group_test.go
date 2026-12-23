@@ -141,8 +141,8 @@ func TestNodeGroup_Nodes(t *testing.T) {
 
 	client.On("ListNodePoolNodes", ctx, "clusterID", "pool-1").Return(
 		[]sdk.Node{
-			{Id: "instance-1", Status: "READY"},
-			{Id: "openstack:///instance-2", Status: "INSTALLING"},
+			{Id: "instance-1", Status: "ACTIVE"},
+			{Id: "openstack:///instance-2", Status: "BUILD"},
 		}, nil,
 	)
 
@@ -178,8 +178,20 @@ func TestNodeGroup_OptionalMethods(t *testing.T) {
 }
 
 func TestToInstanceStatus(t *testing.T) {
-	assert.Equal(t, cloudprovider.InstanceCreating, toInstanceStatus("INSTALLING").State)
-	assert.Equal(t, cloudprovider.InstanceDeleting, toInstanceStatus("DELETING").State)
-	assert.Equal(t, cloudprovider.InstanceRunning, toInstanceStatus("READY").State)
-	assert.NotNil(t, toInstanceStatus("UNKNOWN").ErrorInfo)
+	for status, want := range map[string]cloudprovider.InstanceState{
+		"BUILD":        cloudprovider.InstanceCreating,
+		"ACTIVE":       cloudprovider.InstanceRunning,
+		"active":       cloudprovider.InstanceRunning,
+		"DELETED":      cloudprovider.InstanceDeleting,
+		"SOFT_DELETED": cloudprovider.InstanceDeleting,
+		"ERROR":        cloudprovider.InstanceRunning,
+		"SHUTOFF":      cloudprovider.InstanceRunning,
+		"PAUSED":       cloudprovider.InstanceRunning,
+		"something":    cloudprovider.InstanceRunning,
+		"":             cloudprovider.InstanceRunning,
+	} {
+		got := toInstanceStatus(status)
+		assert.Equal(t, want, got.State, status)
+		assert.Nil(t, got.ErrorInfo, status)
+	}
 }

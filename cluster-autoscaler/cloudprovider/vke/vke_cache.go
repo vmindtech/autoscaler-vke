@@ -84,6 +84,7 @@ type missSweep struct {
 type apiCallStats struct {
 	since                                                          time.Time
 	listPools, listNodes, listFlavors, addNode, deleteNode, sweeps int
+	unregisteredDeleted, unregisteredKept                          int
 }
 
 // cloudState is the VKE API state shared by the main loop and the goroutines of the autoscaler core.
@@ -106,15 +107,18 @@ type cloudState struct {
 	sweep        *missSweep
 
 	deleteLocks map[string]*sync.Mutex
+	// unregisteredDeletes maps the provider IDs of unregistered instances to the last attempt to delete them.
+	unregisteredDeletes map[string]unregisteredDelete
 
 	stats apiCallStats
 }
 
 func newCloudState() cloudState {
 	return cloudState{
-		nodes:            make(map[string]*poolNodes),
-		poolByProviderID: make(map[string]string),
-		deleteLocks:      make(map[string]*sync.Mutex),
+		nodes:               make(map[string]*poolNodes),
+		poolByProviderID:    make(map[string]string),
+		deleteLocks:         make(map[string]*sync.Mutex),
+		unregisteredDeletes: make(map[string]unregisteredDelete),
 	}
 }
 
@@ -484,8 +488,9 @@ func (m *VKEManager) logStatsLocked(now time.Time) {
 	if now.Sub(stats.since) < statsInterval {
 		return
 	}
-	klog.Infof("VKE API calls in the last %s: list node pools %d, list nodes %d (sweeps for unknown nodes: %d), list flavors %d, add node %d, delete node %d",
-		now.Sub(stats.since).Round(time.Second), stats.listPools, stats.listNodes, stats.sweeps, stats.listFlavors, stats.addNode, stats.deleteNode)
+	klog.Infof("VKE API calls in the last %s: list node pools %d, list nodes %d (sweeps for unknown nodes: %d), list flavors %d, add node %d, delete node %d (unregistered nodes: %d deleted, %d kept)",
+		now.Sub(stats.since).Round(time.Second), stats.listPools, stats.listNodes, stats.sweeps, stats.listFlavors, stats.addNode, stats.deleteNode,
+		stats.unregisteredDeleted, stats.unregisteredKept)
 	*stats = apiCallStats{since: now}
 }
 
@@ -493,8 +498,13 @@ func (m *VKEManager) logStatsLocked(now time.Time) {
 func toInstances(nodes []sdk.Node) []cloudprovider.Instance {
 	instances := make([]cloudprovider.Instance, 0, len(nodes))
 	for _, node := range nodes {
+		id := strings.TrimPrefix(node.Id, providerIDPrefix)
+		if id == "" {
+			klog.Warning("Ignoring a node without ID in a VKE API response")
+			continue
+		}
 		instances = append(instances, cloudprovider.Instance{
-			Id:     providerIDPrefix + strings.TrimPrefix(node.Id, providerIDPrefix),
+			Id:     providerIDPrefix + id,
 			Status: toInstanceStatus(node.Status),
 		})
 	}

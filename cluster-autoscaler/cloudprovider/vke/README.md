@@ -57,7 +57,23 @@ Replace placeholders in the secret before applying. Use your own Cluster Autosca
 - Scale-up adds nodes with the VKE nodegroup add API.
 - Scale-down deletes specific nodes with the VKE nodegroup node delete API.
 - Node `ProviderID` values are expected in `openstack:///<instance-id>` form.
+- A server that does not join the cluster within `--max-node-provision-time` (15 minutes by default) is deleted, whether the autoscaler or somebody else added it. The time starts when the autoscaler first sees the server and restarts with the autoscaler. This also applies to a server whose Kubernetes node object was deleted. Exceptions:
+  - Servers of a node pool at its minimum size are kept, because the VKE API refuses to go below it.
+  - Control plane servers are kept.
+  - A server is kept if a Kubernetes node may be running on it. This is the case while a node without an `openstack://` `ProviderID` cannot be matched to another server, so the OpenStack cloud controller manager must be running.
+- When upgrading from a version without this deletion, all existing servers that never joined are deleted about 15 minutes after the upgrade, down to the minimum size of their node pool. Check first that no server is outside the cluster on purpose.
 - Node group auto-provisioning is not supported yet.
+
+## Kubernetes versions
+
+One image runs on clusters of different Kubernetes versions. At startup the autoscaler checks what the cluster offers and continues without the following, instead of waiting for it forever:
+
+- **Dynamic resource allocation (DRA):** needs the `resource.k8s.io/v1` API, which Kubernetes serves since 1.34. Without it, no nodes are added for pods that use DRA, and nodes that run such pods are not removed. Other pods, including those that request GPUs as `nvidia.com/gpu`, are not affected.
+- **Permissions:** the cluster role should allow `list` and `watch` on `resourceclaims`, `resourceslices` and `deviceclasses` in `resource.k8s.io`, and on `volumeattachments` in `storage.k8s.io`. See the [example](examples/cluster-autoscaler-deployment.yaml). A missing permission is logged as a warning. Without the first three, DRA is not supported either. Without the last one, the volume limit of a node may be calculated too high.
+
+The check itself uses API discovery and `selfsubjectaccessreviews`, which Kubernetes allows to every service account by default. The autoscaler exits if it gets no answer.
+
+The check runs once, and upgrading the control plane does not restart the autoscaler. Restart it as a step of the upgrade to 1.34, and after changing the permissions.
 
 ## Development
 

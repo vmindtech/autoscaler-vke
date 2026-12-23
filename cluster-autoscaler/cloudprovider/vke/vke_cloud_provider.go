@@ -40,8 +40,8 @@ import (
 const ProviderName = "vke"
 
 func init() {
-	builder.RegisterCloudProvider(ProviderName, func(opts *coreoptions.AutoscalerOptions, do cloudprovider.NodeGroupDiscoveryOptions, rl *cloudprovider.ResourceLimiter, _ informers.SharedInformerFactory) cloudprovider.CloudProvider {
-		return BuildVKE(opts, do, rl)
+	builder.RegisterCloudProvider(ProviderName, func(opts *coreoptions.AutoscalerOptions, do cloudprovider.NodeGroupDiscoveryOptions, rl *cloudprovider.ResourceLimiter, informerFactory informers.SharedInformerFactory) cloudprovider.CloudProvider {
+		return BuildVKE(opts, do, rl, informerFactory)
 	})
 	builder.SetDefaultCloudProvider(ProviderName)
 }
@@ -73,7 +73,7 @@ type VKEProvider struct {
 }
 
 // BuildVKE builds the VKE provider.
-func BuildVKE(opts *coreoptions.AutoscalerOptions, do cloudprovider.NodeGroupDiscoveryOptions, rl *cloudprovider.ResourceLimiter) cloudprovider.CloudProvider {
+func BuildVKE(opts *coreoptions.AutoscalerOptions, do cloudprovider.NodeGroupDiscoveryOptions, rl *cloudprovider.ResourceLimiter, informerFactory informers.SharedInformerFactory) cloudprovider.CloudProvider {
 	var configFile io.ReadCloser
 	if opts.CloudConfig != "" {
 		var err error
@@ -90,6 +90,7 @@ func BuildVKE(opts *coreoptions.AutoscalerOptions, do cloudprovider.NodeGroupDis
 	if err != nil {
 		klog.Fatalf("Failed to create VKE manager: %v", err)
 	}
+	manager.nodes = newNodeLister(informerFactory)
 
 	provider := &VKEProvider{
 		manager: manager,
