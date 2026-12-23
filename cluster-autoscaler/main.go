@@ -35,6 +35,7 @@ import (
 	"k8s.io/apiserver/pkg/server/routes"
 	utilfeature "k8s.io/apiserver/pkg/util/feature"
 	cqv1beta1 "k8s.io/autoscaler/cluster-autoscaler/apis/capacityquota/autoscaling.x-k8s.io/v1beta1"
+	"k8s.io/autoscaler/cluster-autoscaler/compat"
 	"k8s.io/autoscaler/cluster-autoscaler/version"
 	"k8s.io/client-go/informers"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -185,6 +186,9 @@ func mustBuildAutoscaler(ctx context.Context, opts config.AutoscalingOptions, de
 		return obj, nil
 	}
 	informerFactory := informers.NewSharedInformerFactoryWithOptions(kubeClient, 0, informers.WithTransform(trim))
+	if err := compat.AdaptToCluster(ctx, kubeClient, informerFactory, &opts); err != nil {
+		klog.Fatalf("Failed to check the resources of the cluster: %v", err)
+	}
 
 	autoscaler, trigger, err := autoscalerbuilder.New(opts).
 		WithDebuggingSnapshotter(debuggingSnapshotter).

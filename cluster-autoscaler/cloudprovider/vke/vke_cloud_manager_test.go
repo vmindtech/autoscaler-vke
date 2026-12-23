@@ -44,6 +44,7 @@ func newTestManager(t *testing.T) (*VKEManager, *sdk.ClientMock) {
 
 	client := &sdk.ClientMock{}
 	manager.Client = client
+	setClusterNodes(manager)
 	return manager, client
 }
 

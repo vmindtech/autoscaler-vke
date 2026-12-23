@@ -104,7 +104,8 @@ func (ng *NodeGroup) AtomicIncreaseSize(delta int) error {
 	return cloudprovider.ErrNotImplemented
 }
 
-// DeleteNodes deletes the nodes from the group.
+// DeleteNodes deletes the nodes from the group. The core calls it for a scale-down and for the instances that did not
+// join the cluster in time. An unregistered instance that may run a node is kept, the other ones are still deleted.
 func (ng *NodeGroup) DeleteNodes(nodes []*apiv1.Node) error {
 	// DeleteNodes is called in goroutine so it can run in parallel
 	// Goroutines created in: ScaleDown.scheduleDeleteEmptyNodes()
@@ -115,25 +116,44 @@ func (ng *NodeGroup) DeleteNodes(nodes []*apiv1.Node) error {
 
 	klog.V(4).Infof("Deleting %d node(s)", len(nodes))
 
-	// First, verify the NodeGroup can be decreased
+	registered, unregistered, keptErr := ng.deletableNodes(nodes)
+	count := len(registered) + len(unregistered)
+	if count == 0 {
+		return keptErr
+	}
+
+	// Verify the NodeGroup can be decreased
 	size, err := ng.TargetSize()
 	if err != nil {
 		return fmt.Errorf("failed to get NodeGroup target size")
 	}
 
-	if size-len(nodes) < ng.MinSize() {
-		return fmt.Errorf("node group size would be below minimum size - desired: %d, min: %d", size-len(nodes), ng.MinSize())
+	if size-count < ng.MinSize() {
+		return fmt.Errorf("node group size would be below minimum size - desired: %d, min: %d", size-count, ng.MinSize())
 	}
 
-	for _, node := range nodes {
+	for _, node := range registered {
 		shortID := strings.TrimPrefix(node.Spec.ProviderID, providerIDPrefix)
-		err = ng.Manager.deleteNode(ng.ID, shortID)
-		if err != nil {
+		if err := ng.Manager.deleteNode(ng.ID, shortID); err != nil {
 			return fmt.Errorf("failed to delete node %s: %w", shortID, err)
 		}
 	}
 
-	return nil
+	for _, node := range unregistered {
+		shortID := strings.TrimPrefix(node.Spec.ProviderID, providerIDPrefix)
+		klog.Infof("Deleting instance %s of node pool %s: it is not registered as a Kubernetes node", shortID, ng.ID)
+		err := ng.Manager.deleteNode(ng.ID, shortID)
+		if err != nil {
+			err = fmt.Errorf("failed to delete unregistered node %s: %w", shortID, err)
+		}
+		ng.Manager.recordUnregisteredDelete(node.Spec.ProviderID, err)
+		if err != nil {
+			return err
+		}
+		ng.Manager.countUnregistered(true)
+	}
+
+	return keptErr
 }
 
 // ForceDeleteNodes deletes nodes from the group regardless of constraints.
@@ -257,24 +277,18 @@ func (ng *NodeGroup) isGpu() bool {
 	return flavor.GPUs > 0
 }
 
-// toInstanceStatus casts a node status into an instance status
+// toInstanceStatus casts the status of a Nova server into an instance status.
+//
+// It never reports an error. The core ignores the instances with an error when it looks for the ones that did not join
+// the cluster, and deletes them at once if they are being created, even when a node already runs on them. Without an
+// error, a server that never joins is deleted after --max-node-provision-time, whatever its status.
 func toInstanceStatus(status string) *cloudprovider.InstanceStatus {
-	state := &cloudprovider.InstanceStatus{}
-
-	switch status {
-	case "INSTALLING", "REDEPLOYING":
-		state.State = cloudprovider.InstanceCreating
-	case "DELETING":
-		state.State = cloudprovider.InstanceDeleting
-	case "READY":
-		state.State = cloudprovider.InstanceRunning
+	switch strings.ToUpper(status) {
+	case "BUILD":
+		return &cloudprovider.InstanceStatus{State: cloudprovider.InstanceCreating}
+	case "DELETED", "SOFT_DELETED":
+		return &cloudprovider.InstanceStatus{State: cloudprovider.InstanceDeleting}
 	default:
-		state.ErrorInfo = &cloudprovider.InstanceErrorInfo{
-			ErrorClass:   cloudprovider.OtherErrorClass,
-			ErrorCode:    status,
-			ErrorMessage: "error",
-		}
+		return &cloudprovider.InstanceStatus{State: cloudprovider.InstanceRunning}
 	}
-
-	return state
 }

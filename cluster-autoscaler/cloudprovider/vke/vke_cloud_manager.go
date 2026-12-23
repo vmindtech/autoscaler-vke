@@ -68,6 +68,9 @@ type VKEManager struct {
 	nodesTTL     time.Duration
 	now          func() time.Time
 
+	// nodes reads the Kubernetes nodes. No node is deleted without it.
+	nodes *nodeLister
+
 	// state holds the node pools and nodes. Its mutex also guards Client.
 	state cloudState
 
